@@ -400,6 +400,8 @@ export async function buildClaudeCodeSessionSettings(
     includePartialMessages: true,
     agentProgressSummaries: true,
     forwardSubagentText: true,
+    // Background tasks have their own Stop, so an interrupt of an interactive turn spares them.
+    perTaskStopAffordance: true,
     permissionMode: agentConfig?.permission_mode ?? 'default',
     allowedTools: finalAllowedTools,
     disallowedTools,
