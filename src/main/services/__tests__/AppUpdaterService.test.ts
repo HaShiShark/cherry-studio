@@ -2,14 +2,21 @@ import type { UpdateInfo } from 'builder-util-runtime'
 import { CancellationError, HttpError } from 'builder-util-runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { loggerErrorMock, netFetchMock, releaseNotesCheckMock, releaseNotesUpdaterInstances, trackAppUpdateMock } =
-  vi.hoisted(() => ({
-    loggerErrorMock: vi.fn(),
-    netFetchMock: vi.fn(),
-    releaseNotesCheckMock: vi.fn(),
-    releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
-    trackAppUpdateMock: vi.fn()
-  }))
+const {
+  loggerErrorMock,
+  netFetchMock,
+  platformMock,
+  releaseNotesCheckMock,
+  releaseNotesUpdaterInstances,
+  trackAppUpdateMock
+} = vi.hoisted(() => ({
+  loggerErrorMock: vi.fn(),
+  netFetchMock: vi.fn(),
+  platformMock: { isWin: false },
+  releaseNotesCheckMock: vi.fn(),
+  releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
+  trackAppUpdateMock: vi.fn()
+}))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -34,13 +41,24 @@ vi.mock('@application', async () => {
     if (name === 'AnalyticsService') {
       return { trackAppUpdate: trackAppUpdateMock }
     }
+    if (name === 'SchedulerService') {
+      return { unregister: vi.fn() }
+    }
     return originalGet(name)
   })
   return result
 })
 
 vi.mock('@main/core/lifecycle', () => {
-  class MockBaseService {}
+  class MockBaseService {
+    private readonly disposables: Array<() => void> = []
+    protected registerDisposable(fn: () => void) {
+      this.disposables.push(fn)
+    }
+    disposeForTest() {
+      for (const fn of this.disposables) fn()
+    }
+  }
   return {
     BaseService: MockBaseService,
     Injectable: () => (target: unknown) => target,
@@ -51,7 +69,9 @@ vi.mock('@main/core/lifecycle', () => {
 })
 
 vi.mock('@main/core/platform', () => ({
-  isWin: false
+  get isWin() {
+    return platformMock.isWin
+  }
 }))
 
 vi.mock('@main/services/RegionService', () => ({
@@ -65,6 +85,7 @@ vi.mock('@main/utils/systemInfo', () => ({
 
 vi.mock('electron', () => ({
   app: {
+    exit: vi.fn(),
     isPackaged: true,
     getVersion: vi.fn(() => '1.0.0'),
     getLocale: vi.fn(() => 'en-US')
@@ -125,12 +146,16 @@ import { APP_NAME } from '@shared/utils/constants'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { AppUpdaterService, classifyUpdateFailure } from '../AppUpdaterService'
+import { disarmUpdateInstallExitWatchdog, updateInstallExitTimeoutMs } from '../updateInstallExitWatchdog'
 
 describe('AppUpdaterService', () => {
   let appUpdater: AppUpdaterService
 
   beforeEach(() => {
     vi.clearAllMocks()
+    platformMock.isWin = false
+    delete process.env.PORTABLE_EXECUTABLE_DIR
+    disarmUpdateInstallExitWatchdog()
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', false)
     MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.LATEST)
@@ -478,6 +503,68 @@ describe('AppUpdaterService', () => {
       })
 
       expect((appUpdater as any).processReleaseInfo(releaseInfo).releaseNotes).toBe(releaseInfo.releaseNotes)
+    })
+  })
+
+  describe('quitAndInstall', () => {
+    it('passes isSilent=false on non-portable Windows builds and arms the exit watchdog', async () => {
+      vi.useFakeTimers()
+      try {
+        platformMock.isWin = true
+        appUpdater.quitAndInstall()
+
+        expect(application.markQuitting).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(false, true)
+
+        await vi.advanceTimersByTimeAsync(updateInstallExitTimeoutMs())
+        expect(application.forceExit).toHaveBeenCalledWith(0)
+      } finally {
+        disarmUpdateInstallExitWatchdog()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([
+      { label: 'Windows portable', win: true, portable: 'C:\\Portable' },
+      { label: 'non-Windows', win: false, portable: undefined }
+    ])('keeps isSilent=true for $label updates', async ({ win, portable }) => {
+      vi.useFakeTimers()
+      try {
+        platformMock.isWin = win
+        if (portable) process.env.PORTABLE_EXECUTABLE_DIR = portable
+        appUpdater.quitAndInstall()
+
+        await vi.advanceTimersByTimeAsync(0)
+        expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(true, true)
+      } finally {
+        delete process.env.PORTABLE_EXECUTABLE_DIR
+        disarmUpdateInstallExitWatchdog()
+        vi.useRealTimers()
+      }
+    })
+
+    it('disarms the exit watchdog on updater errors and service disposal', async () => {
+      vi.useFakeTimers()
+      try {
+        await (appUpdater as any).onInit()
+        const errorCall = vi.mocked(autoUpdater.on).mock.calls.find(([event]) => event === 'error')
+        expect(errorCall).toBeDefined()
+        const onUpdaterError = errorCall![1] as (err: Error) => void
+
+        appUpdater.quitAndInstall()
+        onUpdaterError(new Error('install failed'))
+        await vi.advanceTimersByTimeAsync(updateInstallExitTimeoutMs())
+        expect(application.forceExit).not.toHaveBeenCalled()
+
+        appUpdater.quitAndInstall()
+        ;(appUpdater as any).disposeForTest()
+        await vi.advanceTimersByTimeAsync(updateInstallExitTimeoutMs())
+        expect(application.forceExit).not.toHaveBeenCalled()
+      } finally {
+        disarmUpdateInstallExitWatchdog()
+        vi.useRealTimers()
+      }
     })
   })
 })

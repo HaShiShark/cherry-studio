@@ -34,6 +34,8 @@ import {
   type ReleaseNotesEntry
 } from '@shared/utils/releaseNotes'
 
+import { armUpdateInstallExitWatchdog, disarmUpdateInstallExitWatchdog } from './updateInstallExitWatchdog'
+
 const logger = loggerService.withContext('AppUpdaterService')
 
 export function classifyUpdateFailure(error: unknown): FailureFacts {
@@ -173,6 +175,7 @@ export class AppUpdaterService extends BaseService {
     // Stop the scheduled check when this service stops (it depends on
     // SchedulerService, so SchedulerService is still alive at this point).
     this.registerDisposable(() => application.get('SchedulerService').unregister(AUTO_UPDATE_SCHEDULE_ID))
+    this.registerDisposable(() => disarmUpdateInstallExitWatchdog())
   }
 
   protected async onAllReady(): Promise<void> {
@@ -232,6 +235,7 @@ export class AppUpdaterService extends BaseService {
 
   private registerAutoUpdaterListeners(): void {
     const onError = (error: Error) => {
+      disarmUpdateInstallExitWatchdog()
       logFailure(logger, 'update error', error, 'update.run', classifyUpdateFailure(error))
       application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.error', error)
     }
@@ -520,8 +524,10 @@ export class AppUpdaterService extends BaseService {
   }
 
   public quitAndInstall() {
+    const isSilent = !isWin || this.isPortable()
     application.markQuitting()
-    setImmediate(() => autoUpdater.quitAndInstall(true, true))
+    armUpdateInstallExitWatchdog()
+    setImmediate(() => autoUpdater.quitAndInstall(isSilent, true))
   }
 
   /**

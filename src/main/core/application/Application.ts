@@ -17,6 +17,9 @@ import {
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
+import { MissingMigrationResourcesError } from '@main/data/db/migrationResources'
+import { getAppLanguage, resolveSystemLanguage, t } from '@main/i18n'
+import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
 
 import type { ServiceRegistry } from './serviceRegistry'
 
@@ -315,13 +318,21 @@ export class Application {
    * Handle fatal service initialization error by showing a dialog.
    * Called when a fail-fast service fails to initialize.
    */
+  private resolveFatalDialogLanguage(): LanguageVarious {
+    try {
+      return getAppLanguage()
+    } catch {
+      return resolveSystemLanguage(app.getLocale() || 'en-US')
+    }
+  }
+
   private async handleFatalServiceError(error: ServiceInitError): Promise<void> {
     logger.error(`Fatal service initialization error: ${error.serviceName}`, error.cause)
 
     // Ensure Electron dialog API is available (BeforeReady phase may fail before app is ready)
     await app.whenReady()
 
-    const result = await dialog.showMessageBox({
+    let messageBoxOptions: Electron.MessageBoxOptions = {
       type: 'error',
       title: 'Unable to Start',
       message: `Cherry Studio could not start because ${error.serviceName} failed to initialize.`,
@@ -330,7 +341,22 @@ export class Application {
       buttons: ['Exit', 'Restart'],
       defaultId: 1,
       cancelId: 0
-    })
+    }
+
+    if (error.cause instanceof MissingMigrationResourcesError) {
+      const language = this.resolveFatalDialogLanguage()
+      messageBoxOptions = {
+        type: 'error',
+        title: t('startup.missing_migration_resources.title', undefined, language),
+        message: t('startup.missing_migration_resources.message', undefined, language),
+        detail: t('startup.missing_migration_resources.detail', undefined, language),
+        buttons: [t('appMenu.quit', undefined, language), t('startup.restart', undefined, language)],
+        defaultId: 1,
+        cancelId: 0
+      }
+    }
+
+    const result = await dialog.showMessageBox(messageBoxOptions)
 
     if (result.response === 0) {
       logger.info(`User chose to exit due to ${error.serviceName} initialization failure`)

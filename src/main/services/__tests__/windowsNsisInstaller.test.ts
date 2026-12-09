@@ -4,6 +4,8 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 
+import { WINDOWS_UPDATE_INSTALL_EXIT_TIMEOUT_MS } from '../updateInstallExitWatchdog'
+
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..')
 
 describe('Windows NSIS installer contract', () => {
@@ -16,6 +18,10 @@ describe('Windows NSIS installer contract', () => {
     expect(nsisScript).toContain('kernel32::CreateToolhelp32Snapshot(i 2, i 0)')
     expect(nsisScript).toContain('kernel32::QueryFullProcessImageNameW')
     expect(nsisScript).toContain('kernel32::TerminateProcess')
+
+    const graceMatch = nsisScript.match(/!define CHERRY_UPDATE_EXIT_GRACE_MS (\d+)/)
+    expect(graceMatch).not.toBeNull()
+    expect(Number(graceMatch![1])).toBeGreaterThan(WINDOWS_UPDATE_INSTALL_EXIT_TIMEOUT_MS)
 
     const macroStart = nsisScript.indexOf('!macro customCheckAppRunning')
     const macroEnd = nsisScript.indexOf('!macroend', macroStart)
