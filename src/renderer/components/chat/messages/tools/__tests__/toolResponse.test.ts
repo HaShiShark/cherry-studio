@@ -344,6 +344,8 @@ describe('toolResponse adapter', () => {
 
   it.each([
     ['pi-agent', 'bash', 'Bash'],
+    ['pi-agent', 'powershell', 'Bash'],
+    ['claude-agent', 'PowerShell', 'Bash'],
     ['dsh-agent', 'bash', 'Bash'],
     ['dsh-agent', 'pwsh', 'Bash'],
     ['dsh-agent', 'read', 'Read'],

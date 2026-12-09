@@ -336,7 +336,10 @@ function McpPermissionPreview({
 }
 
 function getShellCommand(toolResponse: ToolResponseLike): string | undefined {
-  if (isMcpToolResponse(toolResponse) || !['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)) {
+  if (
+    isMcpToolResponse(toolResponse) ||
+    !['Bash', 'bash', 'pwsh', 'powershell', 'PowerShell'].includes(toolResponse.tool.name)
+  ) {
     return undefined
   }
   const args = toolResponse.arguments
