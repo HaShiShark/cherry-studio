@@ -212,6 +212,7 @@ export default defineConfig({
       files: [
         'src/renderer/**/*.{ts,tsx}',
         'packages/aiCore/**',
+        'packages/model-runtime/src/**',
         'packages/extension-table-plus/**',
         'packages/file-preview/src/**',
         'packages/ui/**'
