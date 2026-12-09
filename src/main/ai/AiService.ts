@@ -356,6 +356,8 @@ export interface AiSingleStepStreamInput {
   reasoningEffort?: ReasoningEffortOption
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
+  utilityTask?: boolean
+  source?: SourceSnapshot | null
   agentSessionId?: string
   usageContext?: InProcessUsageContext
   tokenUsageSource?: TokenUsageSource
@@ -969,6 +971,7 @@ export class AiService extends BaseService {
       ...(input.reasoningEffort !== undefined && { reasoningEffort: input.reasoningEffort }),
       ...(input.serviceTier !== undefined && { serviceTier: input.serviceTier }),
       ...(input.fastMode !== undefined && { fastMode: input.fastMode }),
+      ...(input.utilityTask !== undefined && { utilityTask: input.utilityTask }),
       ...(input.usageContext && { usageContext: input.usageContext }),
       ...(input.tokenUsageSource !== undefined && { tokenUsageSource: input.tokenUsageSource }),
       ...((input.timeoutMs !== undefined || input.maxRetries !== undefined || input.signal !== undefined) && {
@@ -1004,7 +1007,7 @@ export class AiService extends BaseService {
       model,
       sdkModelId: sdkConfig.modelId,
       credentialReceipt,
-      source: input.usageContext?.source ?? null,
+      source: input.usageContext ? input.usageContext.source : (input.source ?? null),
       messageRef: input.usageContext?.assistantMessageId
         ? { kind: 'agent-session', id: input.usageContext.assistantMessageId }
         : null
@@ -1094,7 +1097,7 @@ export class AiService extends BaseService {
         system,
         options: wrapModel ? { ...options, maxRetries: sdkMaxRetries } : options,
         hookParts: [
-          this.analyticsHookPart(model, input.tokenUsageSource ?? 'agent'),
+          this.analyticsHookPart(model, input.tokenUsageSource ?? 'chat'),
           ...(input.onModelTransportFailure
             ? [
                 {
