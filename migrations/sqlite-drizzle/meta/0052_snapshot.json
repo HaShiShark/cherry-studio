@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ab5a65c7-e4fa-4d3d-a12c-4a82c84a13b1",
+  "id": "53c93d19-2cef-4ebc-9798-9ef4eb0fc6e4",
   "prevId": "46a18f24-28c1-40c9-9558-c0043ffd8b51",
   "tables": {
     "agent": {
@@ -1722,13 +1722,6 @@
         },
         "stats": {
           "name": "stats",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "compaction_summary": {
-          "name": "compaction_summary",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
