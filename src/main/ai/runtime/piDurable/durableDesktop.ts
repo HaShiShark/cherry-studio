@@ -51,6 +51,8 @@ export async function prepareDurableDesktop(
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
+  const shellDisabled = disabled.has('bash') && (process.platform !== 'win32' || disabled.has('powershell'))
+  const codemodeDisabled = disabled.has('codemode')
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
@@ -69,9 +71,9 @@ export async function prepareDurableDesktop(
     tools,
     { NodeExecutionEnv },
     { BACKGROUND_CONTEXT },
-    { createCodemodeExtension },
+    codemodeExtModule,
     { createToolSearchExtension },
-    { CodemodeSandbox },
+    codemodePkgModule,
     images,
     pi,
     env
@@ -80,12 +82,12 @@ export async function prepareDurableDesktop(
     import('@earendil-works/pi-durable/tools'),
     import('@earendil-works/pi-durable/env/node'),
     import('@earendil-works/chord/context'),
-    import('@earendil-works/pi-durable/codemode'),
+    codemodeDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
-    import('@earendil-works/pi-codemode'),
+    codemodeDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-codemode'),
     import('@earendil-works/pi-durable/images/node'),
     loadPiSdk(),
-    getShellEnv()
+    shellDisabled ? Promise.resolve<Record<string, string>>({}) : getShellEnv()
   ])
   const prompt = await buildDurablePrompt(pi, {
     agent,
@@ -113,17 +115,19 @@ export async function prepareDurableDesktop(
       input.modelId
     )
   )
-  const shellEnv = mergePiShellExecutionEnv(env)
+  const shellEnv = shellDisabled ? {} : mergePiShellExecutionEnv(env)
   let sandbox: DurableSandbox | undefined
   try {
     disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
-    sandbox = await prepareDurableSandbox({
-      overlay: resolveAgentCapabilities(agent).sandbox,
-      sessionId: input.sessionId,
-      cwd,
-      agentDataPath,
-      shellEnv
-    })
+    sandbox = shellDisabled
+      ? undefined
+      : await prepareDurableSandbox({
+          overlay: resolveAgentCapabilities(agent).sandbox,
+          sessionId: input.sessionId,
+          cwd,
+          agentDataPath,
+          shellEnv
+        })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const isMcpToolApprovalRequired = (toolName: string): boolean => {
       const meta = mcp.metadata.get(toolName)
@@ -144,21 +148,35 @@ export async function prepareDurableDesktop(
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
-    const loginPath = getPathFromEnvironment(env)
-    // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
-    const bash = tools.createBashTool({ commandPrefix })
-    registry.install(
-      native.defineExtension({
-        ...coding,
-        tools: [
-          ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
-          ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
-        ]
-      })
-    )
-    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+    let commandPrefix: string | undefined
+    if (shellDisabled) {
+      registry.install(
+        native.defineExtension({
+          ...coding,
+          tools: (coding.tools ?? []).filter((tool) => tool.name !== 'bash' && tool.name !== 'powershell')
+        })
+      )
+    } else {
+      const loginPath = getPathFromEnvironment(env)
+      // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
+      commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+      const bash = tools.createBashTool({ commandPrefix })
+      registry.install(
+        native.defineExtension({
+          ...coding,
+          tools: [
+            ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
+            sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
+            ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
+          ]
+        })
+      )
+    }
+    if (!codemodeDisabled && codemodeExtModule && codemodePkgModule) {
+      registry.install(
+        codemodeExtModule.createCodemodeExtension({ sandbox: new codemodePkgModule.CodemodeSandbox(), models: false })
+      )
+    }
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
     const desktopExtensionName = 'cherry.desktop'
@@ -179,7 +197,7 @@ export async function prepareDurableDesktop(
       .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
-      shellPath: resolvePiShellPath(),
+      shellPath: shellDisabled ? undefined : resolvePiShellPath(),
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv
     })
